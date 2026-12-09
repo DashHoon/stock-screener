@@ -17,8 +17,11 @@ import requests
 
 log = logging.getLogger(__name__)
 
+# 2026-12 포털이 V2로 옮기면서 옛 주소(/service/GetStockSecuritiesInfoService/
+# getStockPriceInfo)를 닫았다. 12-07 밤부터 403 '등록되지 않은 서비스키'·500이
+# 섞여 오다가 12-09엔 '서비스가 없거나 폐기됨'(12)으로 바뀌었다. 키·필드는 그대로.
 BASE_URL = (
-    "https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService/getStockPriceInfo"
+    "https://apis.data.go.kr/1160100/GetStockSecuritiesInfoService_V2/getStockPriceInfo_V2"
 )
 # 하루치 전 종목이 2,900행 안팎이라 한 쪽에 다 들어온다 — 하루 1회 호출.
 PAGE_SIZE = 5000
@@ -47,7 +50,13 @@ def _get_page(params: dict, timeout: int) -> dict:
             return resp.json()["response"]["body"]
         except (requests.RequestException, ValueError, KeyError) as e:
             last = e
+            # 포털은 오류 이유를 본문에 적어 보낸다 (키 거부·서비스 폐기 등).
+            # 상태 코드만으로는 구분이 안 돼 원인 찾는 데 하루가 걸렸다.
+            reason = ""
+            if isinstance(e, requests.HTTPError) and e.response is not None:
+                reason = e.response.text[:200].replace("\n", " ")
             if attempt == FETCH_RETRIES - 1:
+                log.warning("공공 API 최종 실패: %s %s", type(e).__name__, reason)
                 break
             wait = FETCH_BACKOFF * (2**attempt)
             log.warning(
