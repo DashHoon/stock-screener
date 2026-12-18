@@ -115,3 +115,21 @@ def test_sync_reports_incomplete_when_portal_keeps_failing(store, monkeypatch):
     res = daystore.sync(history_bars=6)
     assert res.complete is False
     assert res.latest == "2026-05-06"
+
+
+def test_sync_marks_errored_days_apart_from_empty_ones(store, monkeypatch):
+    """오류 난 날은 errored에 남는다 — 빈 응답(공급처에 없음)과 구분해야 메일을 가른다."""
+    cal = ["2026-05-04", "2026-05-06", "2026-05-07", "2026-05-08"]
+    monkeypatch.setattr(daystore, "market_calendar", lambda: cal)
+    ok = _fake_fetch(set(cal))
+
+    def one_blip(bas_dt, *a, **k):
+        if bas_dt == "20260506":
+            raise ConnectionError("blip")
+        return ok(bas_dt)
+
+    monkeypatch.setattr(daystore.daily, "fetch_day", one_blip)
+    res = daystore.sync(history_bars=4)
+    assert res.gaps == ["2026-05-06"]
+    assert res.errored == ["2026-05-06"]
+    assert res.complete is True

@@ -102,6 +102,9 @@ class SyncResult:
     pending: list[str]          # latest 이후 아직 공급처에 안 올라온 거래일 (정상)
     fetched: int
     complete: bool = True       # 포털 장애로 중간에 멈췄으면 False — 배포하면 안 된다
+    # 응답 대신 오류가 났거나 장애로 아예 못 부른 날. 빈 응답(공급처에 정말 없음)과
+    # 달리 다음 회차에 받힐 수 있다 — 호출부가 '구멍'과 '일시 장애'를 가른다.
+    errored: list[str] = dataclasses.field(default_factory=list)
 
 
 def sync(history_bars: int = config.HISTORY_BARS, force: bool = False) -> SyncResult:
@@ -127,11 +130,13 @@ def sync(history_bars: int = config.HISTORY_BARS, force: bool = False) -> SyncRe
     fetched = failures = 0
     empty: list[str] = []
     unreached: list[str] = []
+    errored: list[str] = []
     for i, d in enumerate(todo):
         try:
             day = daily.fetch_day(d.replace("-", ""))
         except Exception:
             failures += 1
+            errored.append(d)
             log.warning("공공 API 수집 실패 %s", d)
             if failures >= MAX_CONSECUTIVE_FAILURES:
                 log.warning("연속 실패 %d회 — 이번 회차 수집 중단", failures)
@@ -166,7 +171,8 @@ def sync(history_bars: int = config.HISTORY_BARS, force: bool = False) -> SyncRe
     log.info("일자별 시세 동기화: 신규 %d일, 최신 %s, 구멍 %d일, 대기 %d일",
              fetched, latest, len(gaps), len(pending))
     _prune(window)
-    return SyncResult(latest, gaps, pending, fetched, complete=not unreached)
+    return SyncResult(latest, gaps, pending, fetched, complete=not unreached,
+                      errored=errored + unreached)
 
 
 def _prune(window: list[str]) -> None:

@@ -86,6 +86,38 @@ def drop_retired_outputs() -> int:
     return dropped
 
 
+# 포털 일시 장애로 이번 회차를 건너뛸 때의 종료 코드 (sysexits EX_TEMPFAIL).
+# 워크플로가 이 값을 성공으로 받고 배포 단계만 건너뛴다 — 실패 메일을 보내지 않는다.
+POSTPONE_EXIT = 75
+# 아직 안 올라온 거래일이 이만큼 쌓이면 '늦음'이 아니라 '멈춤'이다. 평소엔 최대 2일
+# (아침 회차: 어제분은 오늘 13시 이후 공개 + 지수 달력에 잡힌 오늘). 거래일로 세므로
+# 연휴엔 늘지 않는다.
+STALL_TRADING_DAYS = 3
+
+
+def collect_verdict(res: daystore.SyncResult) -> str | None:
+    """수집 결과를 배포해도 되는지 판정한다.
+
+    None = 정상 진행, "postpone" = 일시 장애라 다음 회차로 미룸, 그 밖의 문자열 = 실패 사유.
+    실패 메일은 사람이 봐야 하는 경우에만 가야 한다 — 포털이 잠깐 끊긴 건 다음
+    회차가 메우지만, 지난 날이 공급처에 아예 없거나 공급이 며칠째 멈춘 건 그렇지 않다.
+    """
+    if res.latest is None:
+        return "받아 둔 일자별 시세가 없다"
+    real_gaps = [d for d in res.gaps if d not in res.errored]
+    if real_gaps:
+        return f"거래일 {len(real_gaps)}일 미수집(공급처에 없음): {real_gaps[:10]} — 배포 중단"
+    if len(res.pending) >= STALL_TRADING_DAYS:
+        return (f"공공 API가 {len(res.pending)}거래일째 새 데이터를 주지 않음 "
+                f"(마지막 {res.latest}, 대기 {res.pending[:5]})"
+                + (" — 이번 회차는 포털 오류도 있었다" if res.errored else ""))
+    if not res.complete or res.gaps:
+        # 앞쪽만 받고 멈춘 상태로 계산하면 기준일이 거꾸로 돌아간 데이터가 나간다.
+        # 남은 gaps는 전부 오류가 난 날이라 다음 회차에 받힐 수 있다.
+        return "postpone"
+    return None
+
+
 def collect(force: bool = False) -> daystore.SyncResult:
     """일자별 시세를 창 전체에 걸쳐 맞추고 종목별 캐시를 다시 만든다.
 
@@ -96,13 +128,13 @@ def collect(force: bool = False) -> daystore.SyncResult:
     if not daily.api_key():
         raise SystemExit("DATA_GO_KR_API_KEY 없음 — 수집할 수 없다")
     res = daystore.sync(force=force)
-    if res.latest is None:
-        raise SystemExit("받아 둔 일자별 시세가 없다")
-    if not res.complete:
-        # 앞쪽만 받고 멈춘 상태로 계산하면 기준일이 거꾸로 돌아간 데이터가 나간다
-        raise SystemExit("공공 API 장애로 수집이 중간에 멈춤 — 다음 회차에 이어서 받는다")
-    if res.gaps:
-        raise SystemExit(f"거래일 {len(res.gaps)}일 미수집: {res.gaps[:10]} — 배포 중단")
+    verdict = collect_verdict(res)
+    if verdict == "postpone":
+        log.warning("공공 API 일시 장애 (오류 %d일: %s) — 이번 회차는 배포 없이 끝내고 "
+                    "다음 회차에 이어서 받는다", len(res.errored), res.errored[:5])
+        raise SystemExit(POSTPONE_EXIT)
+    if verdict:
+        raise SystemExit(verdict)
     daystore.build_cache()
     return res
 
