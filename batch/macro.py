@@ -1,7 +1,7 @@
 """매크로 지표 수집 — 금리·물가·경기·달러/유동성.
 
 출처는 셋이다:
-- FRED(미 세인트루이스 연준) — 미국 금리·물가·경기. 공개 데이터라 키가 필요 없다
+- FRED(미 세인트루이스 연준) — 미국 금리·물가·경기 (FRED_API_KEY 필요, 무료)
 - 한국은행 ECOS — 국내 기준금리·국고채·물가·통화량·원/달러 환율 (ECOS_API_KEY 필요)
 
 원/달러 환율은 2026-10-13까지 FinanceDataReader(Yahoo KRW=X)였다. 국내 휴장일에도
@@ -12,8 +12,13 @@ FRED의 한국 계열은 쓰지 않는다. 실측 결과 CPI가 2023-11, M2가 2
 멈춰 있고 기준금리 값은 아예 틀렸다. 그래서 국내 지표는 ECOS에서 직접 받는다
 (2026-08-25 도입).
 
-ECOS 키가 없으면 국내 계열만 조용히 빠지고 나머지는 그대로 나간다 — 키를
-아직 안 넣은 환경에서도 배치가 멈추지 않게 하려는 것이다.
+FRED는 2026-12까지 키 없이 그래프 CSV(fred.stlouisfed.org/graph/fredgraph.csv)를
+FinanceDataReader로 받았다. 그 주소가 Akamai 봇 차단에 걸려 403을 주기 시작했고,
+FDR은 이를 '"symbol DGS2" not found'로 찍고 None을 돌려줘서 미국 14계열이 조용히
+비었다. 지금은 공식 API(api.stlouisfed.org)를 키로 부른다.
+
+키(ECOS·FRED)가 없으면 그 출처의 계열만 조용히 빠지고 나머지는 그대로 나간다 —
+키를 아직 안 넣은 환경에서도 배치가 멈추지 않게 하려는 것이다.
 
 금리는 주가와 성격이 다르다:
 - 시가·고가·저가가 없다. 종가 하나뿐이라 캔들이 아니라 라인이다
@@ -40,12 +45,13 @@ RETRIES = 3
 BACKOFF = 4         # 초. 4 → 8 → 16
 ECOS_BASE = "https://ecos.bok.or.kr/api/StatisticSearch"
 ECOS_MAX_ROWS = 10000   # 일별 10년치도 3천 건 미만이라 한 번에 받는다
+FRED_BASE = "https://api.stlouisfed.org/fred/series/observations"
 
 
 @dataclass(frozen=True)
 class Series:
     key: str          # 파일명·앱에서 쓰는 키
-    code: str         # 수집 주소. 'FRED:…'는 FinanceDataReader의 FRED 리더,
+    code: str         # 수집 주소. 'FRED:{계열 ID}'는 FRED 공식 API,
                       # 'ECOS:{통계표}/{주기}/{항목}'은 한국은행 ECOS
     name: str         # 화면에 보이는 이름
     unit: str         # 단위 표기 ('%', '원', 'pt' …)
@@ -130,6 +136,60 @@ def _ecos_key() -> str | None:
     return os.environ.get("ECOS_API_KEY") or None
 
 
+def _fred_key() -> str | None:
+    return os.environ.get("FRED_API_KEY") or None
+
+
+def _fetch_fred(series_id: str, start: str) -> pd.DataFrame | None:
+    """FRED 공식 API로 한 계열.
+
+    결측은 값이 '.'로 온다(휴일·미발표). 예전 FDR 리더와 같게 직전 값으로
+    채운다 — 화면의 점 개수와 마지막 값이 키 전환 전후로 달라지지 않게.
+
+    키가 URL 쿼리에 실리므로 예외 메시지를 그대로 로그에 남기지 않는다
+    (requests의 HTTPError 문구에 전체 URL이 들어 있다).
+    """
+    import requests
+
+    key = _fred_key()
+    if not key:
+        return None
+    params = {
+        "series_id": series_id,
+        "api_key": key,
+        "file_type": "json",
+        "observation_start": start,
+    }
+    for attempt in range(RETRIES):
+        try:
+            res = requests.get(FRED_BASE, params=params, timeout=30)
+        except requests.RequestException as e:
+            reason = type(e).__name__
+        else:
+            if res.status_code == 200:
+                obs = res.json().get("observations") or []
+                if not obs:
+                    return None
+                idx = pd.to_datetime([o["date"] for o in obs])
+                vals = pd.to_numeric([o.get("value") for o in obs], errors="coerce")
+                df = pd.DataFrame({"value": vals}, index=idx).sort_index().ffill()
+                return df if df["value"].notna().any() else None
+            try:
+                msg = res.json().get("error_message", "")
+            except ValueError:
+                msg = ""
+            if res.status_code in (400, 401, 403, 404):
+                # 키가 틀렸거나 계열 ID가 없는 것 — 재시도해도 같다
+                log.warning("FRED %s 응답 %d: %s", series_id, res.status_code, msg)
+                return None
+            reason = f"HTTP {res.status_code} {msg}".strip()
+        wait = BACKOFF * (2**attempt)
+        log.warning("FRED %s 수집 실패(%s) — %d초 후 재시도", series_id, reason, wait)
+        if attempt < RETRIES - 1:
+            time.sleep(wait)
+    return None
+
+
 def _fetch_ecos(spec: str, start: str) -> pd.DataFrame | None:
     """ECOS로 한 계열. spec은 '{통계표}/{주기}/{항목}'.
 
@@ -197,20 +257,9 @@ def _fetch(code: str, start: str) -> pd.DataFrame | None:
     """계열 하나. 코드 접두사로 출처를 가른다."""
     if code.startswith("ECOS:"):
         return _fetch_ecos(code[5:], start)
-
-    import FinanceDataReader as fdr
-
-    for attempt in range(RETRIES):
-        try:
-            df = fdr.DataReader(code, start)
-            if df is None or df.empty:
-                return None
-            return df
-        except Exception as e:  # noqa: BLE001 — 어떤 실패든 재시도 대상
-            wait = BACKOFF * (2**attempt)
-            log.warning("%s 수집 실패(%s) — %d초 후 재시도", code, e, wait)
-            if attempt < RETRIES - 1:
-                time.sleep(wait)
+    if code.startswith("FRED:"):
+        return _fetch_fred(code[5:], start)
+    log.warning("출처를 모르는 코드: %s", code)
     return None
 
 
@@ -261,13 +310,18 @@ def run() -> dict:
     start = (pd.Timestamp.today() - pd.DateOffset(years=YEARS)).strftime("%Y-%m-%d")
 
     series = SERIES
-    if not _ecos_key():
-        # 키를 안 넣은 환경(예: 시크릿 등록 전)에서는 국내 계열만 빼고 돌린다.
-        # 계열마다 실패 경고를 다섯 번 찍는 것보다 한 번 알려 주는 게 낫다.
-        skipped = [s.key for s in SERIES if s.code.startswith("ECOS:")]
-        log.warning("ECOS_API_KEY 없음 — 국내 계열 %d개 건너뜀 (%s)",
-                    len(skipped), ", ".join(skipped))
-        series = [s for s in SERIES if not s.code.startswith("ECOS:")]
+    # 키를 안 넣은 환경(예: 시크릿 등록 전)에서는 그 출처의 계열만 빼고 돌린다.
+    # 계열마다 실패 경고를 찍는 것보다 한 번 알려 주는 게 낫다.
+    for prefix, env, label, has_key in (
+        ("ECOS:", "ECOS_API_KEY", "국내", _ecos_key()),
+        ("FRED:", "FRED_API_KEY", "미국", _fred_key()),
+    ):
+        if has_key:
+            continue
+        skipped = [s.key for s in series if s.code.startswith(prefix)]
+        log.warning("%s 없음 — %s 계열 %d개 건너뜀 (%s)",
+                    env, label, len(skipped), ", ".join(skipped))
+        series = [s for s in series if not s.code.startswith(prefix)]
 
     summary: list[dict] = []
     failed: list[str] = []
@@ -303,7 +357,7 @@ def run() -> dict:
 
 
 if __name__ == "__main__":
-    # 단독 실행(배포 스크립트가 이렇게 부른다)에서도 .env의 ECOS_API_KEY를 읽어야
+    # 단독 실행(배포 스크립트가 이렇게 부른다)에서도 .env의 ECOS·FRED 키를 읽어야
     # 한다. batch.run은 자기 안에서 부르지만 이쪽은 별도 진입점이다.
     from dotenv import load_dotenv
 
