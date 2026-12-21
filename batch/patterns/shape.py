@@ -38,18 +38,21 @@ SHAPE_MIN = 50   # 종류별 기준선이 없는 패턴의 기본 통과선
 #  동일하게 나와 값을 그대로 두었고, 신규 2종과 누락돼 있던 pat_tri_sym만 추가했다.)
 # pat_tri_sym은 '형성 중' 전용 kind다 — 완성되면 out_kind가 _up/_down으로 갈린다.
 # 표본이 29건으로 작아 백분위가 흔들릴 수 있으므로 다음 재측정 때 확인할 것.
+# (2026-12-21, 쌍바닥·더블탑·삼중·헤드앤숄더 6종의 적합도를 봉 범위 기준
+#  (_range_fit_score)으로 바꾸고 그 6종만 같은 35 백분위로 재측정 — 2,550종목
+#  8,706건. 같은 표본에서 옛 채점의 35 백분위는 기존 값과 0~3점 차이였다.)
 SHAPE_CUTS = {
     "pat_broadening": 76,
     "pat_bwedge_fall": 79,   # 2026-07-28 추세 잠식 게이트 추가 후 재측정
     "pat_bwedge_rise": 74,
     "pat_cup_handle": 52,
     "pat_diamond": 34,
-    "pat_double_bottom": 67,
-    "pat_double_top": 65,
+    "pat_double_bottom": 74,   # 2026-12-21 범위 적합도로 재측정
+    "pat_double_top": 73,   # 2026-12-21 범위 적합도로 재측정
     "pat_flag_bear": 52,
     "pat_flag_bull": 54,
-    "pat_hs_inv": 60,
-    "pat_hs_top": 57,
+    "pat_hs_inv": 65,   # 2026-12-21 범위 적합도로 재측정
+    "pat_hs_top": 61,   # 2026-12-21 범위 적합도로 재측정
     "pat_round_bottom": 62,
     "pat_round_top": 68,
     "pat_tri_asc": 56,
@@ -57,8 +60,8 @@ SHAPE_CUTS = {
     "pat_tri_sym": 75,          # 형성 중 전용 (완성 시 _up/_down으로 분리)
     "pat_tri_sym_down": 70,
     "pat_tri_sym_up": 74,
-    "pat_triple_bottom": 71,
-    "pat_triple_top": 70,
+    "pat_triple_bottom": 82,   # 2026-12-21 범위 적합도로 재측정
+    "pat_triple_top": 83,   # 2026-12-21 범위 적합도로 재측정
     "pat_wedge_fall": 77,
     "pat_wedge_rise": 73,
 }
@@ -73,6 +76,15 @@ SYMMETRIC_KINDS = frozenset({
     "pat_hs_top", "pat_hs_inv",
     "pat_round_bottom", "pat_round_top",
     "pat_cup_handle",
+})
+
+# 꺾은선이 스윙 극점(장중 고가·저가)을 곧게 잇는 패턴 — 적합도를 봉의 고가~저가
+# 범위로 잰다 (_range_fit_score). 컵·라운드는 곡선을 꺾은선으로 근사한 것이라
+# 기존 종가 기준을 유지한다.
+SWING_POLYLINE_KINDS = frozenset({
+    "pat_double_bottom", "pat_double_top",
+    "pat_triple_bottom", "pat_triple_top",
+    "pat_hs_top", "pat_hs_inv",
 })
 
 
@@ -94,6 +106,32 @@ def _fit_score(closes: np.ndarray, points: list) -> float:
     # 평균 절대편차가 진폭의 25%를 넘으면 0점, 5% 이하면 만점
     dev = float(np.mean(np.abs(actual - ideal))) / amp
     return float(np.clip((0.25 - dev) / 0.20, 0.0, 1.0))
+
+
+def _range_fit_score(highs: np.ndarray, lows: np.ndarray, points: list) -> float:
+    """스윙 꺾은선이 각 봉의 고가~저가 범위를 지나간 정도 (0~1).
+
+    스윙 꺾은선의 꼭짓점은 장중 극값(저가·고가)이다. 이걸 종가와 비교하면
+    꼬리가 긴 봉이 꼭짓점일 때마다, 그리고 넥라인이 꼬리 하나로 정해졌을 때
+    모양이 멀쩡해도 점수가 깎인다 (053800 2026-06~07 쌍바닥: 두 바닥 51,000·
+    50,800인데 종가 기준 0.07점으로 탈락). 그래서 꺾은선이 그 봉의 범위 안을
+    지나면 편차 0, 벗어난 만큼만 편차로 잰다.
+    평균 편차가 진폭의 2% 이하면 만점, 15% 이상이면 0점.
+    """
+    if len(points) < 2:
+        return 0.0
+    xs = [int(p[0]) for p in points]
+    ys = [float(p[1]) for p in points]
+    i0, i1 = xs[0], xs[-1]
+    if i1 <= i0 or i1 >= len(highs):
+        return 0.0
+    ideal = np.interp(np.arange(i0, i1 + 1), xs, ys)
+    amp = max(ys) - min(ys)
+    if amp <= 0:
+        return 0.0
+    hi, lo = highs[i0 : i1 + 1], lows[i0 : i1 + 1]
+    dev = float(np.mean(np.maximum(0.0, np.maximum(lo - ideal, ideal - hi)))) / amp
+    return float(np.clip((0.15 - dev) / 0.13, 0.0, 1.0))
 
 
 def _symmetry_score(points: list) -> float | None:
@@ -176,6 +214,7 @@ def score_shape(
     closes: np.ndarray, points: list, neckline: float,
     points2: list | None = None, kind: str = "",
     span: tuple | None = None,
+    bars: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> int:
     """형태 신뢰도 0~100. 계열별로 채점 기준이 다르다.
 
@@ -187,7 +226,10 @@ def score_shape(
     if points2:
         inside, balance = _channel_score(closes, points, points2, span)
         return int(round(inside * 55 + balance * 30 + pro * 15))
-    fit = _fit_score(closes, points)
+    if kind in SWING_POLYLINE_KINDS and bars is not None:
+        fit = _range_fit_score(bars[0], bars[1], points)
+    else:
+        fit = _fit_score(closes, points)
     sym = _symmetry_score(points) if kind in SYMMETRIC_KINDS else None
     if sym is None:
         return int(round(fit * 75 + pro * 25))
@@ -203,6 +245,7 @@ def score_shapes(ohlcv: pd.DataFrame, pats: list) -> list:
     if not pats:
         return pats
     closes = ohlcv["close"].astype(float).to_numpy()
+    bars = (ohlcv["high"].astype(float).to_numpy(), ohlcv["low"].astype(float).to_numpy())
     kept = []
     for p in pats:
         if getattr(p, "shape_locked", False):
@@ -211,7 +254,7 @@ def score_shapes(ohlcv: pd.DataFrame, pats: list) -> list:
         p.shape = score_shape(
             closes, p.points, float(p.neckline),
             getattr(p, "points2", None), p.kind,
-            getattr(p, "score_span", None),
+            getattr(p, "score_span", None), bars,
         )
         if p.shape >= SHAPE_CUTS.get(p.kind, SHAPE_MIN):
             kept.append(p)

@@ -40,6 +40,7 @@ class SwingCtx:
     atr: np.ndarray
     minor: list[Swing]
     major: list[Swing]
+    opens: np.ndarray | None = None
 
     @cached_property
     def line_atr(self) -> np.ndarray:
@@ -155,9 +156,10 @@ def build_ctx(ohlcv: pd.DataFrame) -> SwingCtx:
     highs = ohlcv["high"].astype(float).to_numpy()
     lows = ohlcv["low"].astype(float).to_numpy()
     closes = ohlcv["close"].astype(float).to_numpy()
+    opens = ohlcv["open"].astype(float).to_numpy() if "open" in ohlcv else None
     atr = wilder_atr(highs, lows, closes)
     return SwingCtx(
-        highs=highs, lows=lows, closes=closes, atr=atr,
+        highs=highs, lows=lows, closes=closes, atr=atr, opens=opens,
         minor=zigzag(highs, lows, closes, atr,
                      config.SWING_MINOR_ATR_MULT, config.SWING_MINOR_MIN_PCT),
         major=zigzag(highs, lows, closes, atr,

@@ -40,11 +40,47 @@ HEAD_MAX_FRAC = 0.40
 APEX_MAX_FRAC = 0.80
 ORDER_AGAINST_MAX = 0.50
 FIRST_LEG_MAX = 2.0
+# An ascending-triangle ceiling may be pierced by rejected breakout wicks: a
+# swing high above the ceiling whose candle body stayed under it (only the upper
+# shadow pierced). A human draws the ceiling through the repeated highs and reads
+# the spike as a failed breakout (053800 2026-11: three highs at ~119.6k, upper
+# shadows to 137.3k and 128.9k with bodies below).
+# The wick may reach this many ATR, and there must be fewer probes than contacts.
+PROBE_MAX_ATR = 2.0
 
 
 def _tolerance(ctx: SwingCtx) -> np.ndarray:
     # Yesterday's volatility: today's spike cannot enlarge its own tolerance.
     return ctx.line_atr
+
+
+def _body_top(ctx: SwingCtx, i: int) -> float:
+    close = float(ctx.closes[i])
+    return close if ctx.opens is None else max(close, float(ctx.opens[i]))
+
+
+def _ascending_ceiling(hs: list[Swing], ctx: SwingCtx, atr: np.ndarray, ref: float,
+                       x_first: int, x_last: int) -> tuple[float, list[Swing]] | None:
+    """Highest flat ceiling with enough spread contacts: (level, probes above it).
+
+    Levels are tried from the highest swing high down, so a ceiling at the
+    maximum (no probes) always wins when it qualifies. A lower level is used
+    only when every swing high above it is a rejected wick (see PROBE_MAX_ATR).
+    """
+    span_w = x_last - x_first
+    band = min(0.03 * ref, 0.75 * float(np.median(atr[x_first:x_last + 1])))
+    min_spread = max(config.PATTERN_TOUCH_GAP, span_w * 0.5)
+    for level in sorted({s.price for s in hs}, reverse=True):
+        above = [s for s in hs if s.price > level]
+        contacts = [s for s in hs if s.price <= level
+                    and level - s.price <= min(band, config.SWING_TOUCH_ATR * atr[s.idx])]
+        if len(contacts) < 2 or contacts[-1].idx - contacts[0].idx < min_spread:
+            continue
+        if len(above) < len(contacts) and all(s.price <= level + PROBE_MAX_ATR * atr[s.idx]
+               and _body_top(ctx, s.idx) <= level + config.PATTERN_CLOSE_TOL_ATR * atr[s.idx]
+               for s in above):
+            return level, above
+    return None
 
 
 def _touches(line: Line, swings: list[Swing], atr: np.ndarray) -> list[int]:
@@ -140,21 +176,22 @@ def _eval_window(win: list[Swing], ctx: SwingCtx, n: int,
     ref = float(closes[x_last])
     if not np.isfinite(ref) or ref <= 0:
         return None
+    probes: list[Swing] = []
     if ascending_only:
         # Test the observed resistance band, not a two-point slope extrapolated
         # back to the first low. Interior highs need not reach the ceiling.
         # Reject absent bands BEFORE fitting every possible pair of boundaries.
-        ceiling = max(s.price for s in hs)
-        band = min(0.03 * ref, 0.75 * float(np.median(atr[x_first:x_last + 1])))
-        contacts = [s for s in hs if ceiling - s.price <= min(band, config.SWING_TOUCH_ATR * atr[s.idx])]
-        if len(contacts) < 2 or contacts[-1].idx - contacts[0].idx < max(
-                config.PATTERN_TOUCH_GAP, span_w * 0.5):
+        found = _ascending_ceiling(hs, ctx, atr, ref, x_first, x_last)
+        if found is None:
             return None
+        ceiling, probes = found
     up_fit = fit_swing_trendline([s.idx for s in hs], [s.price for s in hs], atr, True)
     lo_fit = fit_swing_trendline([s.idx for s in ls], [s.price for s in ls], atr, False)
-    if up_fit is None or lo_fit is None:
+    # A flat ceiling replaces the fitted upper line, so its fit is not required.
+    if (up_fit is None and not ascending_only) or lo_fit is None:
         return None
-    upper, lower = up_fit[0], lo_fit[0]
+    upper = up_fit[0] if up_fit is not None else Line(0.0, ceiling, 0.0)
+    lower = lo_fit[0]
     su, sl = slope_pct(upper, ref), slope_pct(lower, ref)
     # A nearly flat daily slope must also be flat across the complete structure.
     flat_limit = min(0.02 * ref, 1.5 * float(np.median(atr[x_first:x_last + 1])))
@@ -261,7 +298,12 @@ def _eval_window(win: list[Swing], ctx: SwingCtx, n: int,
     seg = closes[grid]
     if not np.isfinite(ctx.highs[grid]).all() or not np.isfinite(ctx.lows[grid]).all() or not np.isfinite(seg).all():
         return None
-    if ((hi_line <= lo_line) | (ctx.highs[grid] > hi_line + config.PATTERN_WICK_VIOL_ATR * a)
+    up_wick = np.full(len(grid), config.PATTERN_WICK_VIOL_ATR)
+    if probes:
+        # The rejected breakout wicks the ceiling admitted (see _ascending_ceiling).
+        body = seg if ctx.opens is None else np.maximum(seg, ctx.opens[grid])
+        up_wick[body <= hi_line + config.PATTERN_CLOSE_TOL_ATR * a] = PROBE_MAX_ATR
+    if ((hi_line <= lo_line) | (ctx.highs[grid] > hi_line + up_wick * a)
             | (ctx.lows[grid] < lo_line - config.PATTERN_WICK_VIOL_ATR * a)).any():
         return None
     inside = ((seg >= lo_line - config.PATTERN_CLOSE_TOL_ATR * a)
