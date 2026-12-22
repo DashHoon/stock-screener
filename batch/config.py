@@ -24,6 +24,7 @@ HALT_ZERO_VOLUME_BARS = 5     # 최근 이만큼 연달아 거래량 0이면 거
 # --- 테마 (batch/themes.py) --- 시가총액 하한, 억원
 THEME_CAP_IN = 1000           # 이 이상이면 편입
 THEME_CAP_OUT = 800           # 편입된 종목은 이 아래로 내려가야 빠진다
+THEME_MAX_WEIGHT = 0.25  # 테마 등락률에서 한 종목이 차지하는 비중의 상한
 # 직전 편입 종목. 캐시 디렉터리에 둬야 Actions 회차 사이에 이어진다
 THEME_STATE = CACHE_DIR / "themes_state.json"
 
