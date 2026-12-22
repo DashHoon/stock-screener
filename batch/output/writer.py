@@ -22,17 +22,19 @@ def stock_entry(
     code: str, name: str, ind: pd.DataFrame, sig: dict[str, int],
     marcap: int = -1, market: str = "",
     industry: str = "", sector: str = "",
+    up=None,
 ) -> dict:
     """latest.json의 stocks[] 한 건. sig = {시그널: 마지막 발생 N봉 전(0=오늘)}
 
     marcap: 시가총액(억원, -1=알 수 없음). market: 'KOSPI'|'KOSDAQ'
+    up: 지금 볼 상승 패턴 (batch.patterns.stage.pick_up_pattern). 없으면 필드도 없다.
     """
     last = ind.iloc[-1]
     prev_close = float(ind["close"].iloc[-2]) if len(ind) >= 2 else None
     change_pct = (
         _round((float(last["close"]) / prev_close - 1) * 100) if prev_close else None
     )
-    return {
+    entry = {
         "code": code,
         "name": name,
         "close": int(last["close"]),
@@ -58,6 +60,12 @@ def stock_entry(
         ) if len(ind) >= 2 and float(ind["volume"].iloc[-2]) > 0 else None,
         "m": [int(x) for x in ind["close"].iloc[-20:]],  # 최근 20봉 스파크라인
     }
+    if up is not None:
+        # k=종류, lv=돌파선 가격, done=마지막 봉에서 완성(없으면 형성 중)
+        entry["up"] = {"k": up.kind, "lv": _round(up.neckline)}
+        if up.completed_at is not None:
+            entry["up"]["done"] = 1
+    return entry
 
 
 def write_latest(date: str, stocks: list[dict], indices: list[dict] | None = None) -> None:
@@ -180,6 +188,7 @@ def mini_payload(
     ind: pd.DataFrame,
     patterns: list | None = None,
     bars: int = config.CHART_MINI_BARS,
+    up=None,  # latest.json의 up과 같은 패턴. 앱이 어느 것을 그릴지 고르게 a=1로 표시
 ) -> dict:
     """격자용 미니 차트.
 
@@ -212,6 +221,8 @@ def mini_payload(
         ]
         if pts2:
             entry["pts2"] = [[i, round(float(v), 2)] for i, v in pts2]
+        if p is up:
+            entry["a"] = 1
         out["pats"].append(entry)
     return out
 

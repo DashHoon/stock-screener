@@ -28,6 +28,7 @@ from batch.indicators.flags import compute_flags
 from batch.indicators.recent import compute_recent
 from batch.output import writer
 from batch.patterns import detect_all_patterns
+from batch.patterns.stage import pick_up_pattern
 from batch.sectors import ETC, sector_slug
 
 log = logging.getLogger("batch")
@@ -196,6 +197,8 @@ def compute_and_write(stocks) -> dict:
                             if getattr(p, "pending", None) != "up":
                                 sig["pat_tri_sym_down_form"] = 0
 
+            up = None if is_stale else pick_up_pattern(
+                patterns, n_bars, float(ind["close"].iloc[-1]))
             entries.append(
                 writer.stock_entry(
                     row.code, row.name, ind, sig,
@@ -203,6 +206,7 @@ def compute_and_write(stocks) -> dict:
                     market=str(getattr(row, "market", "")),
                     industry=str(getattr(row, "industry", "") or ""),
                     sector=str(getattr(row, "sector", "") or ""),
+                    up=up,
                 )
             )
 
@@ -234,7 +238,7 @@ def compute_and_write(stocks) -> dict:
                 if v not in ("", -1)
             }
             writer.write_chart(row.code, row.name, tf, profile)
-            writer.write_chart_mini(row.code, writer.mini_payload(ind, chart_patterns))
+            writer.write_chart_mini(row.code, writer.mini_payload(ind, chart_patterns, up=up))
             latest_date = max(latest_date, ind["date"].iloc[-1])
         except Exception:
             log.exception("%s(%s) 계산 실패", row.name, row.code)
