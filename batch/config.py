@@ -11,6 +11,7 @@ STOCKS_CACHE = CACHE_DIR / "stocks.parquet"
 # 산출물은 웹 빌드가 읽는다
 OUTPUT_DIR = ROOT / "web" / "public" / "data"
 SIGNALS_DIR = OUTPUT_DIR / "signals"
+THEMES_JSON = SIGNALS_DIR / "themes.json"
 CHART_DIR = OUTPUT_DIR / "chart"
 
 # --- 수집 ---
@@ -19,6 +20,12 @@ CHART_DIR = OUTPUT_DIR / "chart"
 BACKFILL_YEARS = 10
 MIN_ROWS_FOR_INDICATORS = 60  # 이보다 짧은 종목(신규상장 등)은 지표 계산 스킵
 HALT_ZERO_VOLUME_BARS = 5     # 최근 이만큼 연달아 거래량 0이면 거래정지로 본다
+
+# --- 테마 (batch/themes.py) --- 시가총액 하한, 억원
+THEME_CAP_IN = 1000           # 이 이상이면 편입
+THEME_CAP_OUT = 800           # 편입된 종목은 이 아래로 내려가야 빠진다
+# 직전 편입 종목. 캐시 디렉터리에 둬야 Actions 회차 사이에 이어진다
+THEME_STATE = CACHE_DIR / "themes_state.json"
 
 # --- RSI ---
 RSI_PERIOD = 14

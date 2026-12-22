@@ -77,6 +77,15 @@ def write_latest(date: str, stocks: list[dict], indices: list[dict] | None = Non
     )
 
 
+def write_themes(payload: dict) -> None:
+    """signals/themes.json — 테마 목록과 편입 종목. latest.json과 따로 둬 구버전 앱에 영향이 없다."""
+    config.THEMES_JSON.parent.mkdir(parents=True, exist_ok=True)
+    config.THEMES_JSON.write_text(
+        json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8",
+    )
+
+
 def timeframe_payload(
     ind: pd.DataFrame,
     events: list[Divergence],

@@ -30,6 +30,7 @@ from batch.output import writer
 from batch.patterns import detect_all_patterns
 from batch.patterns.stage import pick_up_pattern
 from batch.sectors import ETC, sector_slug
+from batch.themes import build_themes
 
 log = logging.getLogger("batch")
 
@@ -145,6 +146,7 @@ def compute_and_write(stocks) -> dict:
     entries: list[dict] = []
     skipped = failed = stale = 0
     latest_date = ""
+    halted: set[str] = set()
     # 거래정지 판별: 마지막 데이터가 12일(달력) 이상 뒤처졌거나, 최근 봉이 연달아
     # 거래 없이 평평한 종목. 공공 API는 정지 기간에도 전일 종가로 된 봉을 매일
     # 주므로 날짜만으로는 안 잡힌다. 이런 종목은 평평한 봉 때문에 스퀴즈 같은
@@ -168,6 +170,7 @@ def compute_and_write(stocks) -> dict:
             sig = {} if is_stale else compute_recent(ind, events)
             if is_stale:
                 stale += 1
+                halted.add(row.code)
 
             # 차트 패턴 (일봉): 완성=돌파일 기준, 형성 중=오늘 상태.
             # 차트에는 최근 1년 창 안의 전체 이력을 싣는다 — 과거
@@ -326,6 +329,17 @@ def compute_and_write(stocks) -> dict:
 
     # 최신 거래일 데이터가 없는(거래정지 등) 종목은 스크리너에서 제외하지 않고 그대로 둔다.
     writer.write_latest(latest_date, entries, indices)
+
+    n_themes = 0
+    try:
+        themes = build_themes(latest_date, entries, halted)
+        writer.write_themes(themes)
+        n_themes = len(themes["themes"])
+    except Exception:
+        # 테마가 없어도 나머지는 나간다. 옛 파일이 남으면 날짜가 어긋난 값이
+        # 새 시세와 같이 서빙되므로 지운다.
+        log.exception("테마 생성 실패")
+        config.THEMES_JSON.unlink(missing_ok=True)
     orphans = drop_orphan_charts({e["code"] for e in entries})
     retired = drop_retired_outputs()
     return {
@@ -337,6 +351,7 @@ def compute_and_write(stocks) -> dict:
         "orphans_dropped": orphans,
         "retired_outputs_dropped": retired,
         "stale_no_sig": stale,
+        "themes": n_themes,
         "failed": failed,
         # 업종 수집이 조용히 실패하면 업종맵이 '기타' 한 칸으로 퇴화한다.
         # 매일 읽는 완료 로그 한 줄에 노출해 눈에 띄게 한다.
