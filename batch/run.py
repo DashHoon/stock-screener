@@ -327,7 +327,9 @@ def compute_and_write(stocks) -> dict:
                 sec,
                 {
                     "d": writer.timeframe_payload(
-                        s_ind, s_div, config.CHART_DAILY_BARS, patterns=s_pats
+                        s_ind, s_div, config.CHART_DAILY_BARS, patterns=s_pats,
+                        levels=chart_levels(
+                            detect_levels(idx), len(idx), float(idx["close"].iloc[-1])),
                     )
                 },
             )
