@@ -28,6 +28,7 @@ from batch.indicators.flags import compute_flags
 from batch.indicators.recent import compute_recent
 from batch.output import writer
 from batch.patterns import detect_all_patterns
+from batch.patterns.levels import chart_levels, detect_levels, level_signals
 from batch.patterns.stage import pick_up_pattern
 from batch.sectors import ETC, sector_slug
 from batch.themes import build_themes
@@ -200,8 +201,12 @@ def compute_and_write(stocks) -> dict:
                             if getattr(p, "pending", None) != "up":
                                 sig["pat_tri_sym_down_form"] = 0
 
-            up = None if is_stale else pick_up_pattern(
-                patterns, n_bars, float(ind["close"].iloc[-1]))
+            close = float(ind["close"].iloc[-1])
+            levels = detect_levels(ohlcv)
+            if not is_stale:
+                sig.update(level_signals(levels, n_bars))
+
+            up = None if is_stale else pick_up_pattern(patterns, n_bars, close)
             entries.append(
                 writer.stock_entry(
                     row.code, row.name, ind, sig,
@@ -219,6 +224,7 @@ def compute_and_write(stocks) -> dict:
                 "d": writer.timeframe_payload(
                     ind, events, config.CHART_DAILY_BARS,
                     patterns=chart_patterns, candles=cdl,
+                    levels=chart_levels(levels, n_bars, close),
                 )
             }
             def _s(v) -> str:
@@ -275,6 +281,8 @@ def compute_and_write(stocks) -> dict:
                     "d": writer.timeframe_payload(
                         i_ind, i_events, config.CHART_DAILY_BARS,
                         patterns=i_pats, candles=i_cdl,
+                        levels=chart_levels(
+                            detect_levels(iohlcv), len(iohlcv), float(iohlcv["close"].iloc[-1])),
                     )
                 },
             )

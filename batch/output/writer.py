@@ -92,6 +92,7 @@ def timeframe_payload(
     bars: int,
     patterns: list | None = None,  # 공통 인터페이스: kind/points/neckline/completed_at/forming
     candles: dict[str, list[int]] | None = None,  # 캔들 패턴 {kind: [발생 인덱스]}
+    levels: list | None = None,  # 지지선·저항선 (batch.patterns.levels.chart_levels)
 ) -> dict:
     """한 타임프레임 분량의 차트 데이터. 최근 `bars`개 봉 + 다이버전스 마킹.
 
@@ -190,6 +191,20 @@ def timeframe_payload(
                 out[key] = vals
     if cdl:
         out["candles"] = cdl
+    # 지지선·저항선. patterns에 섞지 않는다 — 모르는 종류를 받은 옛 앱이 패턴으로 그린다.
+    lvs = []
+    for lv in levels or []:
+        if lv.touches[0] < offset:
+            continue  # 차트 범위 밖에서 시작한 선 제외
+        entry = {"side": lv.side, "price": lv.price,
+                 "touches": [dates[i - offset] for i in lv.touches]}
+        if lv.near:
+            entry["near"] = True
+        if lv.broken_at is not None:
+            entry["broken_date"] = dates[lv.broken_at - offset]
+        lvs.append(entry)
+    if lvs:
+        out["levels"] = lvs
     return out
 
 

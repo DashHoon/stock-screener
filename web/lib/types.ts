@@ -23,6 +23,11 @@ export type FlagKey =
   // 그물망(GMMA) 정배열·역배열
   | "gmma_above"
   | "gmma_below"
+  // 지지선·저항선 (배치 batch/patterns/levels.py)
+  | "sr_res_near"
+  | "sr_res_break"
+  | "sr_sup_near"
+  | "sr_sup_break"
   | "pat_double_bottom"
   | "pat_double_bottom_form"
   | "pat_double_top"
@@ -150,9 +155,22 @@ export interface PatternMark {
   shape?: number;
 }
 
+/** 지지선·저항선 하나. 쪽마다 가장 가까운 살아 있는 선과 최근 뚫린 선만 온다 */
+export interface LevelMark {
+  side: "res" | "sup";
+  price: number;
+  /** 선에 닿은 날 (시간 오름차순, 2개 이상) */
+  touches: string[];
+  /** 마지막 종가가 선 바로 앞 (0.5 ATR 이내) */
+  near?: boolean;
+  /** 종가가 선을 처음 넘은 날. 없으면 살아 있는 선 */
+  broken_date?: string;
+}
+
 export interface TimeframeData {
   dates: string[];
   patterns?: PatternMark[];
+  levels?: LevelMark[];
   /** 캔들 패턴 발생일 {cdl_*: [date, ...]} (일봉만) */
   candles?: Record<string, string[]>;
   open: number[];

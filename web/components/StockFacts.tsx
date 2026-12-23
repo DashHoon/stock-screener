@@ -69,6 +69,8 @@ export default function StockFacts({ data }: { data: ChartData }) {
   const lo20 = Math.min(...d.low.slice(-20));
   const chg20 = win.length > 1 ? (close / win[0] - 1) * 100 : null;
 
+  const levels = (d.levels ?? []).filter((l) => !l.broken_date);
+
   const divs = d.divergences.slice(-3).reverse();
   const pats = (d.patterns ?? [])
     .filter((p) => p.completed_date)
@@ -141,6 +143,22 @@ export default function StockFacts({ data }: { data: ChartData }) {
               </td>
             </tr>
           )}
+
+          {levels.map((l) => (
+            <tr key={l.side}>
+              <th scope="row">{l.side === "res" ? "저항선" : "지지선"}</th>
+              <td>
+                {nf(l.price)}
+                {unit}
+              </td>
+              <td className="facts-note">
+                {l.touches.length}번 {l.side === "res" ? "막힌" : "받친"} 가격 · 최근{" "}
+                {l.touches[l.touches.length - 1]} · 현재가 대비{" "}
+                {l.price > close ? "+" : ""}
+                {((l.price / close - 1) * 100).toFixed(1)}%
+              </td>
+            </tr>
+          ))}
 
           {divs.length > 0 && (
             <tr>

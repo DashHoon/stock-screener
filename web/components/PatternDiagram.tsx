@@ -280,6 +280,46 @@ const DIAGRAMS: Record<string, ReactElement> = {
       <TriUp x={198} y={30} />
     </>
   ),
+  sr_res_near: (
+    <>
+      <L d="M20 40 L216 40" c={DOWN} w={1.5} dash="5 4" />
+      <Label x={22} y={30} t="저항선" />
+      <L d="M24 100 L62 42 L94 86 L130 42 L166 92 L206 48" />
+      <Dot x={62} y={41} c={DOWN} />
+      <Dot x={130} y={41} c={DOWN} />
+      <Label x={176} y={112} t="선 바로 앞" />
+    </>
+  ),
+  sr_res_break: (
+    <>
+      <L d="M20 52 L216 52" c={DOWN} w={1.5} dash="5 4" />
+      <Label x={22} y={42} t="저항선" />
+      <L d="M24 104 L62 54 L94 92 L130 54 L164 90 L196 40 L212 26" />
+      <Dot x={62} y={53} c={DOWN} />
+      <Dot x={130} y={53} c={DOWN} />
+      <TriUp x={184} y={28} />
+    </>
+  ),
+  sr_sup_near: (
+    <>
+      <L d="M20 92 L216 92" c={UP} w={1.5} dash="5 4" />
+      <Label x={22} y={108} t="지지선" />
+      <L d="M24 32 L62 90 L94 46 L130 90 L166 40 L206 84" />
+      <Dot x={62} y={91} c={UP} />
+      <Dot x={130} y={91} c={UP} />
+      <Label x={176} y={26} t="선 바로 앞" />
+    </>
+  ),
+  sr_sup_break: (
+    <>
+      <L d="M20 78 L216 78" c={UP} w={1.5} dash="5 4" />
+      <Label x={22} y={94} t="지지선" />
+      <L d="M24 26 L62 76 L94 38 L130 76 L164 40 L196 90 L212 104" />
+      <Dot x={62} y={77} c={UP} />
+      <Dot x={130} y={77} c={UP} />
+      <TriDown x={184} y={106} />
+    </>
+  ),
   pat_tri_asc: (
     <>
       <L d="M40 46 L200 46" c={MUTED} w={1.5} dash="4 4" />

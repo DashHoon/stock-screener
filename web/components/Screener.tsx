@@ -324,9 +324,12 @@ export default function Screener({ initialFlags }: { initialFlags?: FlagKey[] })
     setPage(0);
   }, [selected, windowBars, minCap, market, dir, sortKey, sortDesc]);
 
-  const patParam = selectedPats.length
-    ? `?pat=${[...new Set(selectedPats)].join(",")}`
-    : "";
+  // 지지선·저항선 조건으로 찾았으면 상세 차트에서 선을 켜 둔다 (sr=1)
+  const linkParams = [
+    selectedPats.length ? `pat=${[...new Set(selectedPats)].join(",")}` : "",
+    [...selected].some((k) => k.startsWith("sr_")) ? "sr=1" : "",
+  ].filter(Boolean);
+  const patParam = linkParams.length ? `?${linkParams.join("&")}` : "";
 
   return (
     <div>

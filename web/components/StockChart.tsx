@@ -132,6 +132,7 @@ interface Settings {
   ma: boolean;
   bb: boolean;
   pattern: boolean; // 차트 패턴 (쌍바닥/더블탑) 마킹
+  level: boolean; // 지지선·저항선
   candle: boolean; // 단기 캔들 패턴 (장악형 등) 마킹
 }
 
@@ -146,6 +147,7 @@ const DEFAULT_SETTINGS: Settings = {
   ma: true,
   bb: false,
   pattern: false,
+  level: false,
   candle: false,
 };
 
@@ -228,6 +230,10 @@ const INDICATOR_INFO: Record<string, { title: string; desc: string }> = {
     title: "이동평균선 (MA)",
     desc: "일정 기간 종가의 평균을 이은 선입니다. MA5(5일)·MA20(20일)·MA60(60일)·MA120(120일)을 함께 봅니다. 주가가 이평선 위에 있으면 상승 추세, 아래면 하락 추세로 보고, 이평선은 지지·저항 역할도 합니다. 단기선이 장기선을 아래→위로 뚫으면 골든크로스(상승), 위→아래로 뚫으면 데드크로스(하락) 신호입니다.",
   },
+  level: {
+    title: "지지선·저항선",
+    desc: "최근 200거래일 안에 두 번 이상 막힌 가격이 저항선, 두 번 이상 받친 가격이 지지선입니다. 동그라미가 선에 닿은 날입니다. 현재가 위아래 30% 안에서 가장 가까운 선을 하나씩 그리고, 최근 3개월 안에 종가가 넘어선 선은 그날까지만 옅게 남깁니다. 종가가 넘어선 선은 더 이상 지지·저항으로 보지 않습니다.",
+  },
   volume: {
     title: "거래량 (Volume)",
     desc: "하루 동안 거래된 주식 수입니다. 가격 움직임에 거래량이 실리면(급등·급락 시 거래량 급증) 그 움직임의 신뢰도가 높다고 봅니다. 거래량 없는 상승은 힘이 약할 수 있고, 바닥에서 거래량이 크게 터지면 추세 전환 신호가 되기도 합니다. 막대의 빨강은 상승 마감일, 파랑은 하락 마감일의 거래량입니다.",
@@ -239,6 +245,7 @@ const TOGGLE_INFO: Partial<Record<keyof Settings, string>> = {
   div: "divergence",
   bb: "bollinger",
   ma: "ma",
+  level: "level",
 };
 
 /** 패널 좌상단에 라벨 오버레이 부착. pane DOM은 늦게 생성되므로 잠시 재시도한다. */
@@ -382,6 +389,12 @@ export default function StockChart({ data }: { data: ChartData }) {
     const onTheme = () => setThemeTick((v) => v + 1);
     window.addEventListener("themechange", onTheme);
     return () => window.removeEventListener("themechange", onTheme);
+  }, []);
+
+  // ?sr=1 — 지지선·저항선 조건으로 들어온 경우 선을 켠다 (저장 안 함)
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("sr") !== "1") return;
+    setSettings((prev) => (prev.level ? prev : { ...prev, level: true }));
   }, []);
 
   // ?pat=pat_double_top,... 파싱 — 해당 패턴 강제 표시 + 패턴 토글 켜기(저장 안 함)
@@ -616,6 +629,45 @@ export default function StockChart({ data }: { data: ChartData }) {
             },
           ]);
         }
+      }
+    }
+
+    // 지지선·저항선: 첫 접점부터 오늘(뚫렸으면 그날)까지 수평선. 가격 눈금은 캔들에
+    // 맞춘 채로 둔다 — 멀리 있는 선까지 담으려고 늘리면 캔들이 납작해진다.
+    if (settings.level) {
+      const lastDate = current.dates[current.dates.length - 1];
+      for (const lv of current.levels ?? []) {
+        const res = lv.side === "res";
+        const c = res ? color.down : color.up;
+        const end = lv.broken_date ?? lastDate;
+        const line = chart.addSeries(LineSeries, {
+          color: lv.broken_date ? `${c}99` : c,
+          lineWidth: lv.broken_date ? 1 : 2,
+          lineStyle: lv.broken_date ? 2 : 0,
+          priceFormat,
+          priceLineVisible: false,
+          lastValueVisible: !lv.broken_date,
+          // 좁은 화면에서는 이름표가 최근 캔들을 가린다 — 값과 색, 차트 위 글로 충분하다
+          title: lv.broken_date || narrow ? "" : res ? "저항선" : "지지선",
+          autoscaleInfoProvider: () => null,
+        });
+        line.setData(
+          [...new Set([...lv.touches, end])].map((d) => ({ time: ts(d), value: lv.price })),
+        );
+        const marks: SeriesMarker<Time>[] = lv.touches.map((d) => ({
+          time: ts(d), position: "atPriceMiddle", price: lv.price, color: c,
+          shape: "circle", size: 0.6,
+        }));
+        if (lv.broken_date) {
+          marks.push({
+            time: ts(lv.broken_date),
+            position: res ? "belowBar" : "aboveBar",
+            color: res ? color.up : color.down,
+            shape: res ? "arrowUp" : "arrowDown",
+            text: res ? "저항선 돌파" : "지지선 이탈",
+          });
+        }
+        createSeriesMarkers(line, marks);
       }
     }
 
@@ -923,6 +975,7 @@ export default function StockChart({ data }: { data: ChartData }) {
               ["ma", "이평선"],
               ["bb", "볼린저"],
               ["pattern", "패턴"],
+              ["level", "지지·저항"],
               ["candle", "캔들"],
             ] as [keyof Settings, string][]
           ).map(([key, label]) => (
@@ -1085,6 +1138,21 @@ export default function StockChart({ data }: { data: ChartData }) {
               </button>
             );
           })}
+        </div>
+      )}
+      {settings.level && (
+        <div className="pattern-hint">
+          {current.levels?.length
+            ? current.levels
+                .map((lv) => {
+                  const price = lv.price.toLocaleString("ko-KR", { maximumFractionDigits: 2 });
+                  const res = lv.side === "res";
+                  return lv.broken_date
+                    ? `${price} ${res ? "저항선 돌파" : "지지선 이탈"} (${lv.broken_date})`
+                    : `${res ? "저항선" : "지지선"} ${price} · ${lv.touches.length}번 ${res ? "막힘" : "받침"}`;
+                })
+                .join(" / ")
+            : "현재가 위아래 30% 안에 두 번 이상 막히거나 받친 가격이 없습니다."}
         </div>
       )}
       {infoFlag && <FlagInfoModal flag={infoFlag} onClose={() => setInfoFlag(null)} />}

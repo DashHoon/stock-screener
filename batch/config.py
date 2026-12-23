@@ -109,6 +109,15 @@ PATTERN_WICK_VIOL_ATR = 1.0
 PATTERN_BREAK_ATR = 0.5
 PATTERN_STRONG_BREAK_ATR = 1.5
 
+# --- 지지선·저항선 (batch/patterns/levels.py) ---
+# 접점·돌파 거리는 패턴과 같은 값(SWING_TOUCH_ATR, PATTERN_BREAK_ATR)을 쓴다.
+SR_LOOKBACK = 200           # 접점을 찾는 최근 봉 수
+SR_MIN_TOUCHES = 2          # 선으로 인정할 최소 접점 수
+SR_TOUCH_GAP = 10           # 접점 사이 최소 봉 수 (같은 자리에서 잔 흔들림은 1번)
+SR_TOUCH_MAX_PCT = 3.0      # 접점 허용 거리 상한 %. 급등주는 ATR이 커져 다른 가격대가 뭉친다
+SR_NEAR_ATR = 0.5           # '근접' 거리 (ATR 배수)
+SR_CHART_MAX_PCT = 30.0     # 차트에 싣는 선의 최대 거리 %. 이보다 먼 선은 지금 볼 이유가 없다
+
 # --- 차트 패턴 (쌍바닥/더블탑) ---
 # 피벗 lookback·간격 상수는 스윙 이식(2026-07-28)으로 제거 — 간격은
 # double.py의 DB_GAP(스케일별)이 대체한다.
